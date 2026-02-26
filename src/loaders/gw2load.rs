@@ -16,14 +16,8 @@ unsafe extern "C-unwind" fn on_load(
 ) -> bool {
     let handle = gw2load_handle as HANDLE;
     let swap_chain = swap_chain as *mut c_void;
-    let swap_chain = IDXGISwapChain::from_raw(swap_chain);
-    let swap_chain = Some(&swap_chain);
-    let device = device as *mut c_void;
-    let device = ID3D11Device::from_raw(device);
-    let context = context as *mut c_void;
-    let context = ID3D11DeviceContext::from_raw(context);
 
-    if let Err(err) = init(swap_chain, device, context) {
+    if let Err(err) = init(swap_chain as _, device as _, context as _) {
         log(LogLevel::Err, &format!("Failed to initialize DX11 backend: {}", err));
         error!("Failed to initialize DX11 backend: {}", err);
         tracing::error!("Failed to initialize DX11 backend: {}", err);
