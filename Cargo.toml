@@ -1,0 +1,53 @@
+[package]
+name = "blish_overlay"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[features]
+default = ["arcdps", "gw2al", "gw2load", "nexus"]
+
+[dependencies]
+windows = { version = "0.62.2", features = [
+    "Win32_Graphics",
+    "Win32_Graphics_Direct3D",
+    "Win32_Foundation",
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi",
+    "Win32_Graphics_Direct3D_Fxc",
+    "Win32_System",
+    "Win32_System_Memory",
+    "Win32_Graphics_Dxgi_Common"
+] }
+tracing = "0.1.44"
+windows-core = "0.62.2"
+log = "0.4.29"
+
+[dependencies.gw2load]
+git = "https://github.com/greaka/gw2load-rs.git"
+features = ["log"]
+optional = true
+
+[dependencies.gw2al]
+#path = "../gw2al_bindings"
+features = ["log"]
+git = "https://github.com/greaka/gw2al_bindings"
+version = "0.1"
+package = "gw2al_bindings"
+optional = true
+
+[dependencies.arcdps]
+version = "0.11.2"
+default-features = false
+features = ["log"]
+optional = true
+
+[dependencies.nexus]
+git = "https://github.com/zerthox/nexus-rs"
+features = ["log"]
+optional = true
+
+[build-dependencies.windows_exe_info]
+version = "0.5.2"
