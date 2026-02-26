@@ -28,7 +28,7 @@ impl BlishIPC {
             let file_handle = OpenFileMappingA(
                 FILE_MAP_ALL_ACCESS.0,
                 false,
-                PCSTR::from_raw(SHARED_MEMORY_NAME.as_ptr()),
+                PCSTR::from_raw(SHARED_MEMORY_NAME.as_ptr() as *const _),
             ).map_err(|e| format!("Failed to open shared memory: {}", e))?;
 
             let memory = MapViewOfFile(file_handle, FILE_MAP_ALL_ACCESS, 0, 0, size_of::<BlishIPCData>());

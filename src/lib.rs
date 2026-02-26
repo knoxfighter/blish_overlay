@@ -1,5 +1,5 @@
 use std::cell::{Cell, OnceCell, UnsafeCell};
-use std::ffi::c_void;
+use std::ffi::{c_void, CStr};
 use std::mem::transmute;
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicPtr, Ordering};
@@ -20,7 +20,7 @@ mod loaders;
 mod d3d11state_backup;
 mod ipc;
 
-const SHARED_MEMORY_NAME: &str = "DX11OverlaySharedMemory";
+const SHARED_MEMORY_NAME: &CStr = c"DX11OverlaySharedMemory";
 const SHARED_BUFFER_SIZE: usize = 3;
 
 #[derive(Default)]
