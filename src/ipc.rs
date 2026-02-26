@@ -1,14 +1,16 @@
+use crate::{SHARED_BUFFER_SIZE, SHARED_MEMORY_NAME};
 use std::ops::Deref;
 use std::sync::atomic::AtomicI32;
-use gw2load::{log, LogLevel};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
-use windows::Win32::System::Memory::{MapViewOfFile, OpenFileMappingA, OpenFileMappingW, UnmapViewOfFile, FILE_MAP_ALL_ACCESS, MEMORY_MAPPED_VIEW_ADDRESS};
+use windows::Win32::System::Memory::{
+    FILE_MAP_ALL_ACCESS, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile, OpenFileMappingA,
+    UnmapViewOfFile,
+};
 use windows_core::PCSTR;
-use crate::{SHARED_BUFFER_SIZE, SHARED_MEMORY_NAME};
 
 #[repr(C)]
 pub(crate) struct BlishIPCData {
-    pub(crate) handle_version: i32, // volatile long
+    pub(crate) handle_version: i32,           // volatile long
     pub(crate) current_handle_idx: AtomicI32, // volatile long
     pub(crate) shared_handles: [HANDLE; SHARED_BUFFER_SIZE],
 }
@@ -29,10 +31,20 @@ impl BlishIPC {
                 FILE_MAP_ALL_ACCESS.0,
                 false,
                 PCSTR::from_raw(SHARED_MEMORY_NAME.as_ptr() as *const _),
-            ).map_err(|e| format!("Failed to open shared memory: {}", e))?;
+            )
+            .map_err(|e| format!("Failed to open shared memory: {}", e))?;
 
-            let memory = MapViewOfFile(file_handle, FILE_MAP_ALL_ACCESS, 0, 0, size_of::<BlishIPCData>());
-            Ok(Self { handle: file_handle, data: memory })
+            let memory = MapViewOfFile(
+                file_handle,
+                FILE_MAP_ALL_ACCESS,
+                0,
+                0,
+                size_of::<BlishIPCData>(),
+            );
+            Ok(Self {
+                handle: file_handle,
+                data: memory,
+            })
         }
     }
 }

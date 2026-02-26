@@ -1,11 +1,10 @@
-use std::ffi::c_void;
 use crate::{init, post_buffer_resize, pre_buffer_resize, present, release};
-use std::os::windows::raw::HANDLE;
-use gw2load::{log, register_callback, CallbackPoint, LogLevel, RawPresentCallback, RawRegisterCallbackFunc, RawResizeBuffersCallback};
-use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext};
-use windows::Win32::Graphics::Dxgi::IDXGISwapChain;
+use gw2load::{
+    CallbackPoint, LogLevel, RawPresentCallback, RawResizeBuffersCallback, log, register_callback,
+};
 use log::error;
-use windows_core::Interface;
+use std::ffi::c_void;
+use std::os::windows::raw::HANDLE;
 
 gw2load::on_load!(on_load);
 unsafe extern "C-unwind" fn on_load(
@@ -14,18 +13,29 @@ unsafe extern "C-unwind" fn on_load(
     device: *const (),
     context: *const (),
 ) -> bool {
-    let handle = gw2load_handle as HANDLE;
+    let _handle = gw2load_handle as HANDLE;
     let swap_chain = swap_chain as *mut c_void;
 
     if let Err(err) = init(swap_chain as _, device as _, context as _) {
-        log(LogLevel::Err, &format!("Failed to initialize DX11 backend: {}", err));
+        log(
+            LogLevel::Err,
+            &format!("Failed to initialize DX11 backend: {}", err),
+        );
         error!("Failed to initialize DX11 backend: {}", err);
         tracing::error!("Failed to initialize DX11 backend: {}", err);
         return false;
     }
     register_callback(present as RawPresentCallback, CallbackPoint::BeforeCall, 0);
-    register_callback(post_buffer_resize as RawResizeBuffersCallback, CallbackPoint::AfterCall, 0);
-    register_callback(pre_buffer_resize as RawResizeBuffersCallback, CallbackPoint::BeforeCall, 0);
+    register_callback(
+        post_buffer_resize as RawResizeBuffersCallback,
+        CallbackPoint::AfterCall,
+        0,
+    );
+    register_callback(
+        pre_buffer_resize as RawResizeBuffersCallback,
+        CallbackPoint::BeforeCall,
+        0,
+    );
 
     true
 }
