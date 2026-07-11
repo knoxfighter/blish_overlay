@@ -9,7 +9,7 @@ use std::ffi::{CStr, c_void};
 use std::ops::DerefMut;
 use std::sync::atomic::Ordering;
 use windows::Win32::Foundation::TRUE;
-use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
+use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BLEND_DESC, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD,
     D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_ZERO, D3D11_COLOR_WRITE_ENABLE_ALL, D3D11_COMPARISON_NEVER,
@@ -70,23 +70,9 @@ struct VSOutput {
 };
 
 VSOutput main(uint vertexID : SV_VertexID) {
-    float2 positions[4] = {
-        float2(-1.0f, -1.0f),
-        float2(-1.0f,  1.0f),
-        float2( 1.0f, -1.0f),
-        float2( 1.0f,  1.0f)
-    };
-
-    float2 texcoords[4] = {
-        float2(0.0f, 1.0f),
-        float2(0.0f, 0.0f),
-        float2(1.0f, 1.0f),
-        float2(1.0f, 0.0f)
-    };
-
     VSOutput output;
-    output.position = float4(positions[vertexID], 0.0f, 1.0f);
-    output.texcoord = texcoords[vertexID];
+    output.texcoord = float2((vertexID << 1) & 2, vertexID & 2);
+    output.position = float4(output.texcoord * float2(2.0f, -2.0f) + float2(-1.0f, 1.0f), 0.0f, 1.0f);
     return output;
 }";
 
@@ -277,8 +263,8 @@ unsafe extern "C-unwind" fn present(_swap_chain: *const ()) {
     context.om_set_render_targets(std::slice::from_ref(&state.back_buffer_rtv), None);
 
     // set shaders
-    context.vs_set_shader(state.vertex_shader.as_ref(), vec![]);
-    context.ps_set_shader(state.pixel_shader.as_ref(), vec![]);
+    context.vs_set_shader(state.vertex_shader.as_ref(), Vec::new());
+    context.ps_set_shader(state.pixel_shader.as_ref(), Vec::new());
 
     // Set blend state for alpha blending
     context.om_set_blend_state(
@@ -293,12 +279,12 @@ unsafe extern "C-unwind" fn present(_swap_chain: *const ()) {
 
     // Set primitive topology
     // SAFETY: I have no idea why Microsoft made this unsafe.
-    unsafe { context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP) };
+    unsafe { context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST) };
     // SAFETY: I have no idea why Microsoft made this unsafe.
     unsafe { context.IASetInputLayout(None) };
 
-    // Draw fullscreen quad (4 vertices, triangle strip)
-    unsafe { context.Draw(4, 0) };
+    // Draw fullscreen triangle
+    unsafe { context.Draw(3, 0) };
 
     d3d11_backup.restore(context);
 }
