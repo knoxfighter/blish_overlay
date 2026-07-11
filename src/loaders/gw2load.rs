@@ -16,7 +16,8 @@ unsafe extern "C-unwind" fn on_load(
     let _handle = gw2load_handle as HANDLE;
     let swap_chain = swap_chain as *mut c_void;
 
-    if let Err(err) = init(swap_chain as _, device as _, context as _) {
+    // SAFETY: The function is called by GW2Load, which forwards the pointers from the dx11 context.
+    if let Err(err) = unsafe { init(swap_chain as _, device as _, context as _) } {
         log(
             LogLevel::Err,
             &format!("Failed to initialize DX11 backend: {}", err),

@@ -1,25 +1,24 @@
-use crate::d3d11state_backup::StateBackupD3D11;
+use crate::d3d11::state_backup::StateBackupD3D11;
+use crate::d3d11::wrapper::ShaderCompilerTargets::{ps_5_0, vs_5_0};
+use crate::d3d11::wrapper::{Device, DeviceContext, SwapChain, d3d_compile};
 use crate::ipc::BlishIPC;
+use anyhow::anyhow;
 use gw2load::{LogLevel, log};
 use std::cell::UnsafeCell;
 use std::ffi::{CStr, c_void};
 use std::ops::DerefMut;
 use std::sync::atomic::Ordering;
 use windows::Win32::Foundation::TRUE;
-use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
-use windows::Win32::Graphics::Direct3D::{D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP, ID3DBlob};
+use windows::Win32::Graphics::Direct3D::D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP;
 use windows::Win32::Graphics::Direct3D11::{
     D3D11_BLEND_DESC, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD,
     D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_ZERO, D3D11_COLOR_WRITE_ENABLE_ALL, D3D11_COMPARISON_NEVER,
     D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_FLOAT32_MAX, D3D11_SAMPLER_DESC,
-    D3D11_TEXTURE_ADDRESS_CLAMP, ID3D11BlendState, ID3D11Device, ID3D11DeviceContext,
-    ID3D11PixelShader, ID3D11RenderTargetView, ID3D11SamplerState, ID3D11ShaderResourceView,
-    ID3D11Texture2D, ID3D11VertexShader,
+    D3D11_TEXTURE_ADDRESS_CLAMP, ID3D11BlendState, ID3D11PixelShader, ID3D11RenderTargetView,
+    ID3D11SamplerState, ID3D11ShaderResourceView, ID3D11Texture2D, ID3D11VertexShader,
 };
-use windows::Win32::Graphics::Dxgi::IDXGISwapChain;
-use windows_core::{Interface, s};
 
-mod d3d11state_backup;
+mod d3d11;
 mod ipc;
 mod loaders;
 
@@ -29,8 +28,9 @@ const SHARED_BUFFER_SIZE: usize = 3;
 #[derive(Default)]
 struct State {
     // DX11 Context
-    device: *mut c_void,
-    context: *mut c_void,
+    swap_chain: Option<SwapChain>,
+    device: Option<Device>,
+    context: Option<DeviceContext>,
 
     // Local backend resources
     back_buffer: Option<ID3D11Texture2D>,
@@ -45,15 +45,6 @@ struct State {
     shared_textures: [Option<ID3D11Texture2D>; SHARED_BUFFER_SIZE],
     shared_textures_srv: [Option<ID3D11ShaderResourceView>; SHARED_BUFFER_SIZE],
     current_shared_handle_version: i32,
-}
-
-impl State {
-    fn device(&self) -> Option<&ID3D11Device> {
-        unsafe { ID3D11Device::from_raw_borrowed(&self.device) }
-    }
-    fn context(&self) -> Option<&ID3D11DeviceContext> {
-        unsafe { ID3D11DeviceContext::from_raw_borrowed(&self.context) }
-    }
 }
 
 struct Static<T>(UnsafeCell<T>);
@@ -112,197 +103,119 @@ float4 main(PSInput input) : SV_TARGET {
     return overlayTexture.Sample(linearSampler, input.texcoord);
 }";
 
-fn init(
-    swap_chain: *mut IDXGISwapChain,
+/// SAFETY:
+/// - swap_chain has to be a valid IDXGISwapChain pointer.
+/// - device has to be a valid ID3D11Devide pointer.
+/// - context has to be a valid ID3D11DeviceContext pointer.
+unsafe fn init(
+    swap_chain: *mut c_void,
     device: *mut c_void,
     context: *mut c_void,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync + 'static>> {
-    unsafe {
-        let state = STATE.get_mut();
-        if state.is_none() {
-            *state = Some(State::default());
-        }
-        let mut state = state.as_mut().unwrap();
-
-        state.device = device;
-        state.context = context;
-
-        create_shader(state.deref_mut())?;
-
-        let device = ID3D11Device::from_raw_borrowed(&state.device);
-
-        // Create blend state
-        let mut blend_state_desc: D3D11_BLEND_DESC = Default::default();
-        blend_state_desc.RenderTarget[0].BlendEnable = TRUE;
-        blend_state_desc.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
-        blend_state_desc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
-        blend_state_desc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
-        blend_state_desc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
-        blend_state_desc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
-        blend_state_desc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
-        blend_state_desc.RenderTarget[0].RenderTargetWriteMask =
-            D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8;
-
-        let res = device
-            .unwrap()
-            .CreateBlendState(&blend_state_desc, Some(&mut state.blend_state));
-        if res.is_err() {
-            return Err("Failed to create blend state".into());
-        }
-
-        let mut sampler_state_desc: D3D11_SAMPLER_DESC = Default::default();
-        sampler_state_desc.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR;
-        sampler_state_desc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
-        sampler_state_desc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
-        sampler_state_desc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
-        sampler_state_desc.MaxAnisotropy = 1;
-        sampler_state_desc.ComparisonFunc = D3D11_COMPARISON_NEVER;
-        sampler_state_desc.MinLOD = 0.0;
-        sampler_state_desc.MaxLOD = D3D11_FLOAT32_MAX;
-
-        let res = device
-            .unwrap()
-            .CreateSamplerState(&sampler_state_desc, Some(&mut state.sampler_state));
-        if res.is_err() {
-            return Err("Failed to create sampler state".into());
-        }
-
-        if open_shared_memory(state.deref_mut()).is_ok() {
-            open_shared_textures(state.deref_mut())?;
-        }
-
-        let swap_chain = swap_chain as _;
-        let swap_chain = IDXGISwapChain::from_raw_borrowed(&swap_chain).unwrap();
-        state.back_buffer = Some(
-            swap_chain
-                .GetBuffer(0)
-                .map_err(|e| format!("Failed to get swap chain buffer: {}", e))?,
-        );
-        let back_buffer = state.back_buffer.as_ref().unwrap().clone();
-        let device = ID3D11Device::from_raw_borrowed(&state.device);
-        device
-            .unwrap()
-            .CreateRenderTargetView(&back_buffer, None, Some(&mut state.back_buffer_rtv))
-            .map_err(|e| format!("Failed to create render target view: {}", e))?;
-
-        Ok(())
+) -> anyhow::Result<()> {
+    let state = unsafe { STATE.get_mut() };
+    if state.is_none() {
+        *state = Some(State::default());
     }
-}
+    let mut state = state.as_mut().unwrap();
 
-fn get_err_from_buffer(error_blob: Option<&'_ ID3DBlob>) -> &'_ str {
-    unsafe {
-        if let Some(error) = error_blob {
-            let ptr = error.GetBufferPointer();
-            let len = error.GetBufferSize();
-            std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr as *const _, len))
-        } else {
-            "Unknown error"
-        }
+    // SAFETY: Garuantiteed by the caller to be a valid pointer.
+    state.device = unsafe { Some(Device::from_raw(device)) };
+    // SAFETY: Garuantiteed by the caller to be a valid pointer.
+    state.context = unsafe { Some(DeviceContext::from_raw(context)) };
+    // SAFETY: Garuantiteed by the caller to be a valid pointer.
+    state.swap_chain = unsafe { Some(SwapChain::from_raw(swap_chain)) };
+
+    create_shader(state.deref_mut())?;
+
+    let device = state.device.as_ref().unwrap();
+
+    // Create blend state
+    let mut blend_state_desc: D3D11_BLEND_DESC = Default::default();
+    blend_state_desc.RenderTarget[0].BlendEnable = TRUE;
+    blend_state_desc.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
+    blend_state_desc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+    blend_state_desc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
+    blend_state_desc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
+    blend_state_desc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
+    blend_state_desc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    blend_state_desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8;
+
+    state.blend_state = device.create_blend_state(blend_state_desc)?;
+
+    let sampler_state_desc: D3D11_SAMPLER_DESC = D3D11_SAMPLER_DESC {
+        Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+        AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+        AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+        AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+        MaxAnisotropy: 1,
+        ComparisonFunc: D3D11_COMPARISON_NEVER,
+        MinLOD: 0.0,
+        MaxLOD: D3D11_FLOAT32_MAX,
+        ..Default::default()
+    };
+
+    state.sampler_state = device.create_sampler_state(sampler_state_desc)?;
+
+    if open_shared_memory(state.deref_mut()).is_ok() {
+        open_shared_textures(state.deref_mut())?;
     }
-}
 
-fn create_shader(
-    state: &mut State,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync + 'static>> {
-    let mut vs_blob: Option<ID3DBlob> = None;
-    let mut error_blob: Option<ID3DBlob> = None;
+    let swap_chain = state.swap_chain.as_ref().unwrap();
+    state.back_buffer = Some(
+        swap_chain
+            .get_buffer(0)
+            .map_err(|e| anyhow!("Failed to get swap chain buffer: {}", e))?,
+    );
 
-    unsafe {
-        D3DCompile(
-            VERTEX_SHADER_CODE.as_ptr() as *const _,
-            VERTEX_SHADER_CODE.len(),
-            None,
-            None,
-            None,
-            s!("main"),
-            s!("vs_5_0"),
-            0,
-            0,
-            &mut vs_blob,
-            Some(&mut error_blob),
-        )
-        .map_err(|e| {
-            format!(
-                "Shader compilation failed: {} - {}",
-                e,
-                get_err_from_buffer(error_blob.as_ref())
-            )
-        })?;
-
-        let blob = vs_blob.expect("Shader compilation failed");
-
-        let device = ID3D11Device::from_raw_borrowed(&state.device);
-        device
-            .unwrap()
-            .CreateVertexShader(
-                std::slice::from_raw_parts(
-                    blob.GetBufferPointer() as *const _,
-                    blob.GetBufferSize(),
-                ),
-                None,
-                Some(&mut state.vertex_shader),
-            )
-            .map_err(|e| format!("Failed to create vertex shader: {}", e))?;
-
-        let mut ps_blob: Option<ID3DBlob> = None;
-        let mut error_blob: Option<ID3DBlob> = None;
-
-        D3DCompile(
-            PIXEL_SHADER_CODE.as_ptr() as *const _,
-            PIXEL_SHADER_CODE.len(),
-            None,
-            None,
-            None,
-            s!("main"),
-            s!("ps_5_0"),
-            0,
-            0,
-            &mut ps_blob,
-            Some(&mut error_blob),
-        )
-        .map_err(|e| {
-            format!(
-                "Shader compilation failed: {} - {}",
-                e,
-                get_err_from_buffer(error_blob.as_ref())
-            )
-        })?;
-
-        let blob = ps_blob.expect("Shader compilation failed");
-
-        device
-            .unwrap()
-            .CreatePixelShader(
-                std::slice::from_raw_parts(
-                    blob.GetBufferPointer() as *const _,
-                    blob.GetBufferSize(),
-                ),
-                None,
-                Some(&mut state.pixel_shader),
-            )
-            .map_err(|e| format!("Failed to create pixel shader: {}", e))?;
-    }
+    let back_buffer = state.back_buffer.as_ref().unwrap();
+    let device = state.device.as_ref().unwrap();
+    state.back_buffer_rtv = device.create_render_target_view(back_buffer, None)?;
 
     Ok(())
 }
 
-fn open_shared_memory(
-    state: &mut State,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync + 'static>> {
+fn create_shader(state: &mut State) -> anyhow::Result<()> {
+    let vertex_shader = d3d_compile(
+        VERTEX_SHADER_CODE,
+        None::<&CStr>,
+        None,
+        Some(c"main"),
+        vs_5_0,
+        0,
+        0,
+    )?;
+
+    let device = state.device.as_ref().unwrap();
+    state.vertex_shader = device.create_vertex_shader(vertex_shader)?;
+
+    let pixel_shader = d3d_compile(
+        PIXEL_SHADER_CODE,
+        None::<&CStr>,
+        None,
+        Some(c"main"),
+        ps_5_0,
+        0,
+        0,
+    )?;
+
+    state.pixel_shader = device.create_pixel_shader(pixel_shader)?;
+
+    Ok(())
+}
+
+fn open_shared_memory(state: &mut State) -> anyhow::Result<()> {
     state.blish_ipc = Some(BlishIPC::new()?);
     Ok(())
 }
 
-fn open_shared_textures(
-    state: &mut State,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync + 'static>> {
+fn open_shared_textures(state: &mut State) -> anyhow::Result<()> {
     let data = state
         .blish_ipc
         .as_ref()
-        .ok_or("Shared memory not initialized")?;
+        .ok_or(anyhow!("Shared memory not initialized"))?;
 
     if data.handle_version == 0 {
-        return Err("Shared memory version mismatch".into());
+        return Err(anyhow!("Shared memory version mismatch"));
     }
 
     for i in 0..SHARED_BUFFER_SIZE {
@@ -311,30 +224,17 @@ fn open_shared_textures(
             continue;
         }
 
-        unsafe {
-            let device = ID3D11Device::from_raw_borrowed(&state.device).unwrap();
-            log(
-                LogLevel::Debug,
-                &format!("Opening shared texture {}: {:p}", i, texture_handle.0),
-            );
-            device
-                .OpenSharedResource(texture_handle, &mut state.shared_textures[i])
-                .map_err(|e| format!("Failed to open shared texture: {}", e))?;
+        let device = state.device.as_ref().unwrap();
+        log(
+            LogLevel::Debug,
+            &format!("Opening shared texture {}: {:p}", i, texture_handle.0),
+        );
 
-            device
-                .CreateShaderResourceView(
-                    state.shared_textures[i].as_ref().unwrap(),
-                    None,
-                    Some(&mut state.shared_textures_srv[i]),
-                )
-                .map_err(|e| {
-                    format!(
-                        "Failed to create shader resource view for shared texture: {}",
-                        e
-                    )
-                })?;
-            log(LogLevel::Debug, &format!("Opened shared texture {}", i));
-        }
+        state.shared_textures[i] = device.open_shared_resource(texture_handle)?;
+        state.shared_textures_srv[i] =
+            device.create_shader_resource_view(state.shared_textures[i].as_ref().unwrap(), None)?;
+
+        log(LogLevel::Debug, &format!("Opened shared texture {}", i));
     }
 
     state.current_shared_handle_version = data.handle_version;
@@ -365,7 +265,7 @@ unsafe extern "C-unwind" fn present(_swap_chain: *const ()) {
         return;
     }
 
-    let context = state.context().unwrap();
+    let context = state.context.as_mut().unwrap();
     let d3d11_backup = StateBackupD3D11::new(context);
 
     log(
@@ -373,35 +273,32 @@ unsafe extern "C-unwind" fn present(_swap_chain: *const ()) {
         &format!("Presenting frame with handle index: {}", current_id),
     );
 
-    unsafe {
-        // Set our render target
-        context.OMSetRenderTargets(Some(&[state.back_buffer_rtv.clone()]), None);
+    // Set our render target
+    context.om_set_render_targets(std::slice::from_ref(&state.back_buffer_rtv), None);
 
-        // set shaders
-        context.VSSetShader(state.vertex_shader.as_ref(), None);
-        context.PSSetShader(state.pixel_shader.as_ref(), None);
+    // set shaders
+    context.vs_set_shader(state.vertex_shader.as_ref(), vec![]);
+    context.ps_set_shader(state.pixel_shader.as_ref(), vec![]);
 
-        // Set blend state for alpha blending
-        context.OMSetBlendState(
-            state.blend_state.as_ref(),
-            Some(&[0.0, 0.0, 0.0, 0.0]),
-            0xFFFFFFFF,
-        );
+    // Set blend state for alpha blending
+    context.om_set_blend_state(
+        state.blend_state.as_ref(),
+        Some(&[0.0, 0.0, 0.0, 0.0]),
+        0xFFFFFFFF,
+    );
 
-        // Set overlay texture and sampler
-        context.PSSetShaderResources(
-            0,
-            Some(&[state.shared_textures_srv[current_id as usize].clone()]),
-        );
-        context.PSSetSamplers(0, Some(&[state.sampler_state.clone()]));
+    // Set overlay texture and sampler
+    context.ps_set_shader_resources(0, state.shared_textures_srv[current_id as usize].clone());
+    context.ps_set_samplers(0, state.sampler_state.clone());
 
-        // Set primitive topology
-        context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
-        context.IASetInputLayout(None);
+    // Set primitive topology
+    // SAFETY: I have no idea why Microsoft made this unsafe.
+    unsafe { context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP) };
+    // SAFETY: I have no idea why Microsoft made this unsafe.
+    unsafe { context.IASetInputLayout(None) };
 
-        // Draw fullscreen quad (4 vertices, triangle strip)
-        context.Draw(4, 0);
-    }
+    // Draw fullscreen quad (4 vertices, triangle strip)
+    unsafe { context.Draw(4, 0) };
 
     d3d11_backup.restore(context);
 }
@@ -421,38 +318,73 @@ fn assure_texture(
     Ok(())
 }
 
+/// This function should be called AFTER the swap chain has been resized.
+/// It can be used in hooks and callbacks.
+/// This has a similar signature as `IDXGISwapChain::ResizeBuffers`.
+///
+/// # SAFETY
+/// Should be directly called from a hook or callback.
 unsafe extern "C-unwind" fn post_buffer_resize(
     swap_chain: *const (),
     _width: u32,
     _height: u32,
     _format: u32,
-) { unsafe {
-    let swap_chain = swap_chain as _;
-    let swap_chain = IDXGISwapChain::from_raw_borrowed(&swap_chain).unwrap();
+) {
+    let state = unsafe { STATE.get_mut().as_mut().unwrap() };
 
-    let state = STATE.get_mut().as_mut().unwrap();
+    let swap_chain_state = state.swap_chain.as_ref();
+    // If swapchain is not there, we are not initialized
+    if swap_chain_state.is_none() {
+        log(LogLevel::Warn, "Swapchain not initialized, skipping resize");
+        return;
+    }
 
-    state.back_buffer = swap_chain.GetBuffer(0).ok();
-    let device = ID3D11Device::from_raw_borrowed(&state.device).unwrap();
-    device
-        .CreateRenderTargetView(
-            state.back_buffer.as_ref().unwrap(),
-            None,
-            Some(&mut state.back_buffer_rtv),
-        )
-        .ok();
-}}
+    let swap_chain_state = swap_chain_state.unwrap();
+    if !swap_chain_state.is(swap_chain) {
+        log(
+            LogLevel::Warn,
+            "Resize called on wrong swapchain, skipping resize",
+        );
+        return;
+    }
+
+    let buffer = swap_chain_state.get_buffer(0);
+    if buffer.is_err() {
+        log(
+            LogLevel::Warn,
+            "Failed to get swapchain buffer, skipping resize",
+        );
+        return;
+    }
+    state.back_buffer = buffer.ok();
+    let device = state.device.as_ref();
+    if device.is_none() {
+        log(LogLevel::Warn, "Device not initialized, skipping resize");
+        return;
+    }
+    let rtv = device
+        .unwrap()
+        .create_render_target_view(state.back_buffer.as_ref().unwrap(), None);
+    if rtv.is_err() {
+        log(
+            LogLevel::Warn,
+            "Failed to create render target view, skipping resize",
+        );
+        return;
+    }
+    state.back_buffer_rtv = rtv.unwrap();
+}
 
 unsafe extern "C-unwind" fn pre_buffer_resize(
     _swap_chain: *const (),
     _width: u32,
     _height: u32,
     _format: u32,
-) { unsafe {
-    let state = STATE.get_mut().as_mut().unwrap();
+) {
+    let state = unsafe { STATE.get_mut() }.as_mut().unwrap();
     state.back_buffer = None;
     state.back_buffer_rtv = None;
-}}
+}
 
 fn release() {
     unsafe {

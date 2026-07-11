@@ -1,4 +1,5 @@
 use crate::{SHARED_BUFFER_SIZE, SHARED_MEMORY_NAME};
+use anyhow::anyhow;
 use std::ops::Deref;
 use std::sync::atomic::AtomicI32;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
@@ -25,14 +26,14 @@ unsafe impl Send for BlishIPC {}
 unsafe impl Sync for BlishIPC {}
 
 impl BlishIPC {
-    pub(crate) fn new() -> Result<Self, Box<dyn std::error::Error + Send + Sync + 'static>> {
+    pub(crate) fn new() -> anyhow::Result<Self> {
         unsafe {
             let file_handle = OpenFileMappingA(
                 FILE_MAP_ALL_ACCESS.0,
                 false,
                 PCSTR::from_raw(SHARED_MEMORY_NAME.as_ptr() as *const _),
             )
-            .map_err(|e| format!("Failed to open shared memory: {}", e))?;
+            .map_err(|e| anyhow!("Failed to open shared memory: {}", e))?;
 
             let memory = MapViewOfFile(
                 file_handle,
