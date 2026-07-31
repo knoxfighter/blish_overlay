@@ -117,14 +117,15 @@ unsafe fn init(
 
     // Create blend state
     let mut blend_state_desc: D3D11_BLEND_DESC = Default::default();
-    blend_state_desc.RenderTarget[0].BlendEnable = TRUE;
-    blend_state_desc.RenderTarget[0].SrcBlend = D3D11_BLEND_SRC_ALPHA;
-    blend_state_desc.RenderTarget[0].DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
-    blend_state_desc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
-    blend_state_desc.RenderTarget[0].SrcBlendAlpha = D3D11_BLEND_ONE;
-    blend_state_desc.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
-    blend_state_desc.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
-    blend_state_desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8;
+    let render_target = &mut blend_state_desc.RenderTarget[0];
+    render_target.BlendEnable = TRUE;
+    render_target.SrcBlend = D3D11_BLEND_SRC_ALPHA;
+    render_target.DestBlend = D3D11_BLEND_INV_SRC_ALPHA;
+    render_target.BlendOp = D3D11_BLEND_OP_ADD;
+    render_target.SrcBlendAlpha = D3D11_BLEND_ONE;
+    render_target.DestBlendAlpha = D3D11_BLEND_ZERO;
+    render_target.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+    render_target.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8;
 
     state.blend_state = device.create_blend_state(blend_state_desc)?;
 
