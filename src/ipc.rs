@@ -11,8 +11,8 @@ use windows_core::PCSTR;
 
 #[repr(C)]
 pub(crate) struct BlishIPCData {
-    pub(crate) handle_version: i32,           // volatile long
-    pub(crate) current_handle_idx: AtomicI32, // volatile long
+    pub(crate) handle_version: i32,
+    pub(crate) current_handle_idx: AtomicI32,
     pub(crate) shared_handles: [HANDLE; SHARED_BUFFER_SIZE],
 }
 

@@ -215,7 +215,7 @@ impl DeviceContext {
     pub(crate) fn vs_set_shader(
         &self,
         shader: Option<&ID3D11VertexShader>,
-        class_instances: Vec<Option<ID3D11ClassInstance>>,
+        class_instances: &Vec<Option<ID3D11ClassInstance>>,
     ) {
         let class_instances = if class_instances.is_empty() {
             None
@@ -230,7 +230,7 @@ impl DeviceContext {
     pub(crate) fn ps_set_shader(
         &self,
         shader: Option<&ID3D11PixelShader>,
-        class_instances: Vec<Option<ID3D11ClassInstance>>,
+        class_instances: &Vec<Option<ID3D11ClassInstance>>,
     ) {
         let class_instances = if class_instances.is_empty() {
             None
@@ -303,7 +303,7 @@ impl DeviceContext {
         out
     }
 
-    pub(crate) fn rs_set_scissor_rects(&self, rects: Vec<RECT>) {
+    pub(crate) fn rs_set_scissor_rects(&self, rects: &Vec<RECT>) {
         // SAFETY: rects is always valid, even when its empty.
         unsafe { self.0.RSSetScissorRects(Some(rects.as_slice())) };
     }
@@ -323,7 +323,7 @@ impl DeviceContext {
         out
     }
 
-    pub(crate) fn rs_set_viewports(&self, viewports: Vec<D3D11_VIEWPORT>) {
+    pub(crate) fn rs_set_viewports(&self, viewports: &Vec<D3D11_VIEWPORT>) {
         // SAFETY: viewports is always valid, even when its empty.
         unsafe { self.0.RSSetViewports(Some(viewports.as_slice())) };
     }
@@ -484,7 +484,7 @@ impl DeviceContext {
     pub(crate) fn gs_set_shader(
         &self,
         shader: Option<&ID3D11GeometryShader>,
-        class_instances: Vec<Option<ID3D11ClassInstance>>,
+        class_instances: &Vec<Option<ID3D11ClassInstance>>,
     ) {
         let class_instances = if class_instances.is_empty() {
             None

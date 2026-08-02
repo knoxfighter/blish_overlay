@@ -264,8 +264,8 @@ unsafe extern "C-unwind" fn present(_swap_chain: *const ()) {
     context.om_set_render_targets(std::slice::from_ref(&state.back_buffer_rtv), None);
 
     // set shaders
-    context.vs_set_shader(state.vertex_shader.as_ref(), Vec::new());
-    context.ps_set_shader(state.pixel_shader.as_ref(), Vec::new());
+    context.vs_set_shader(state.vertex_shader.as_ref(), Vec::new().as_ref());
+    context.ps_set_shader(state.pixel_shader.as_ref(), Vec::new().as_ref());
 
     // Set blend state for alpha blending
     context.om_set_blend_state(
@@ -286,8 +286,6 @@ unsafe extern "C-unwind" fn present(_swap_chain: *const ()) {
 
     // Draw fullscreen triangle
     unsafe { context.Draw(3, 0) };
-
-    d3d11_backup.restore(context);
 }
 
 fn assure_texture(
