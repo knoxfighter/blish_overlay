@@ -62,7 +62,7 @@ impl Device {
     pub(crate) fn create_vertex_shader(
         &self,
         shader_blob: D3DShaderBlob,
-    ) -> anyhow::Result<Option<ID3D11VertexShader>> {
+    ) -> anyhow::Result<ID3D11VertexShader> {
         let mut out: Option<ID3D11VertexShader> = None;
 
         // SAFETY:
@@ -73,16 +73,16 @@ impl Device {
         unsafe {
             self.0
                 .CreateVertexShader(shader_blob.as_slice(), None, Some(&mut out))
-                .map_err(|e| anyhow!("Failed to create vertex shader: {e}"))?;
         }
+        .map_err(|e| anyhow!("Failed to create vertex shader: {e}"))?;
 
-        Ok(out)
+        out.ok_or_else(|| anyhow!("Failed to create vertex shader: out Option None"))
     }
 
     pub(crate) fn create_pixel_shader(
         &self,
         shader_blob: D3DShaderBlob,
-    ) -> anyhow::Result<Option<ID3D11PixelShader>> {
+    ) -> anyhow::Result<ID3D11PixelShader> {
         let mut out: Option<ID3D11PixelShader> = None;
 
         // SAFETY:
@@ -93,36 +93,34 @@ impl Device {
         unsafe {
             self.0
                 .CreatePixelShader(shader_blob.as_slice(), None, Some(&mut out))
-                .map_err(|e| anyhow!("Failed to create pixel shader: {e}"))?
-        };
+        }
+        .map_err(|e| anyhow!("Failed to create pixel shader: {e}"))?;
 
-        Ok(out)
+        out.ok_or_else(|| anyhow!("Failed to create pixel shader: out Option None"))
     }
 
     pub(crate) fn create_blend_state(
         &self,
         desc: D3D11_BLEND_DESC,
-    ) -> windows::core::Result<Option<ID3D11BlendState>> {
+    ) -> anyhow::Result<ID3D11BlendState> {
         let mut out: Option<ID3D11BlendState> = None;
         // SAFETY:
         // `self` is guaranteed to be a valid pointer to an `ID3D11Device` when creating this struct.
         // `desc` is always a valid pointer
         // `out` is always valid, since it is created locally
-        let res = unsafe { self.0.CreateBlendState(&desc as _, Some(&mut out)) };
-        res.map(|_| out)
+        unsafe { self.0.CreateBlendState(&desc as _, Some(&mut out)) }?;
+        out.ok_or_else(|| anyhow!("Failed to create blend state: out Option None"))
     }
 
-    pub(crate) fn open_shared_resource<T: Interface>(
-        &self,
-        resource: HANDLE,
-    ) -> anyhow::Result<Option<T>> {
+    pub(crate) fn open_shared_resource<T: Interface>(&self, resource: HANDLE) -> anyhow::Result<T> {
         let mut out: Option<T> = None;
         // SAFETY:
         // - `self` is guaranteed to be a valid pointer to an `ID3D11Device` when creating this struct.
         // - `out` is always valid, since it is created locally.
         unsafe { self.0.OpenSharedResource(resource, &mut out) }
             .map_err(|e| anyhow!("Failed to open shared resource: {e}"))?;
-        Ok(out)
+
+        out.ok_or_else(|| anyhow!("Failed to open shared resource: out Option None"))
     }
 
     /// Currently only supports `ID3D11Texture2D` as Resource.
@@ -130,7 +128,7 @@ impl Device {
         &self,
         resource: &ID3D11Texture2D,
         resource_view_desc: Option<D3D11_SHADER_RESOURCE_VIEW_DESC>,
-    ) -> anyhow::Result<Option<ID3D11ShaderResourceView>> {
+    ) -> anyhow::Result<ID3D11ShaderResourceView> {
         let mut out: Option<ID3D11ShaderResourceView> = None;
 
         // SAFETY:
@@ -146,27 +144,27 @@ impl Device {
         }
         .map_err(|e| anyhow!("Failed to create shader resource view: {e}"))?;
 
-        Ok(out)
+        out.ok_or_else(|| anyhow!("Failed to create shader resource view: out Option None"))
     }
 
     pub(crate) fn create_sampler_state(
         &self,
         desc: D3D11_SAMPLER_DESC,
-    ) -> windows::core::Result<Option<ID3D11SamplerState>> {
+    ) -> anyhow::Result<ID3D11SamplerState> {
         let mut out: Option<ID3D11SamplerState> = None;
         // SAFETY:
         // `self` is guaranteed to be a valid pointer to an `ID3D11Device` when creating this struct.
         // `desc` is always a valid pointer
         // `out` is always valid, since it is created locally
-        let res = unsafe { self.0.CreateSamplerState(&desc, Some(&mut out)) };
-        res.map(|_| out)
+        unsafe { self.0.CreateSamplerState(&desc, Some(&mut out)) }?;
+        out.ok_or_else(|| anyhow!("Failed to create sampler state: out Option None"))
     }
 
     pub(crate) fn create_render_target_view<T: windows_core::Param<ID3D11Resource>>(
         &self,
         resource: T,
         desc: Option<D3D11_RENDER_TARGET_VIEW_DESC>,
-    ) -> anyhow::Result<Option<ID3D11RenderTargetView>> {
+    ) -> anyhow::Result<ID3D11RenderTargetView> {
         let mut out: Option<ID3D11RenderTargetView> = None;
 
         // SAFETY:
@@ -177,8 +175,9 @@ impl Device {
             self.0
                 .CreateRenderTargetView(resource, desc.as_ref().map(|d| d as _), Some(&mut out))
         }
-        .map(|_| out)
-        .map_err(|e| anyhow!("Failed to create render target view: {e}"))
+        .map_err(|e| anyhow!("Failed to create render target view: {e}"))?;
+
+        out.ok_or_else(|| anyhow!("Failed to create render target view: out Option None"))
     }
 }
 
@@ -786,14 +785,14 @@ pub(crate) fn d3d_compile(
 
     compile_res.map_err(|e| {
         anyhow!(
-            "Shader compilation failed: {} - {}",
+            "ShadersCreate compilation failed: {} - {}",
             e,
             get_str_from_blob(error_blob.as_ref())
         )
     })?;
 
-    let shader_blob =
-        shader_blob.ok_or_else(|| anyhow!("Shader compilation failed: No shader blob returned"))?;
+    let shader_blob = shader_blob
+        .ok_or_else(|| anyhow!("ShadersCreate compilation failed: No shader blob returned"))?;
 
     Ok(D3DShaderBlob(shader_blob))
 }

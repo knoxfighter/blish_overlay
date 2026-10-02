@@ -27,26 +27,30 @@ unsafe impl Sync for BlishIPC {}
 
 impl BlishIPC {
     pub(crate) fn new() -> anyhow::Result<Self> {
-        unsafe {
-            let file_handle = OpenFileMappingA(
+        // SAFETY: PCStr from static CSTR is always valid.
+        let file_handle = unsafe {
+            OpenFileMappingA(
                 FILE_MAP_ALL_ACCESS.0,
                 false,
                 PCSTR::from_raw(SHARED_MEMORY_NAME.as_ptr() as *const _),
             )
-            .map_err(|e| anyhow!("Failed to open shared memory: {}", e))?;
+        }
+        .map_err(|e| anyhow!("Failed to open shared memory: {}", e))?;
 
-            let memory = MapViewOfFile(
+        // SAFETY: file_handle is checked above.
+        let memory = unsafe {
+            MapViewOfFile(
                 file_handle,
                 FILE_MAP_ALL_ACCESS,
                 0,
                 0,
                 size_of::<BlishIPCData>(),
-            );
-            Ok(Self {
-                handle: file_handle,
-                data: memory,
-            })
-        }
+            )
+        };
+        Ok(Self {
+            handle: file_handle,
+            data: memory,
+        })
     }
 }
 
@@ -60,6 +64,7 @@ impl Deref for BlishIPC {
 
 impl Drop for BlishIPC {
     fn drop(&mut self) {
+        // SAFETY: data and handle are checked on creation `new()`
         unsafe {
             UnmapViewOfFile(self.data).ok();
             CloseHandle(self.handle).ok();
